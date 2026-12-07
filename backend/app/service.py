@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 
 from app.db import connect, rows
+from app.modules.封印拒落像 import no_seal_gate
 
 
 def _next(con, prefix: str) -> str:
@@ -17,8 +18,31 @@ def _next_addr(con) -> str:
     return hex(n)
 
 
+def _同窗写(闸, **kw) -> dict:
+    """落盘与拒落证同窗失败闭：一窗之内要么全落，要么全回滚。"""
+    con = connect()
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        r = 闸(con, **kw)
+        con.commit()
+        return r
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+
+
 def 链况览() -> dict:
     con = connect()
+    批号 = no_seal_gate.当前批号(con)
+    pend = no_seal_gate.待落像(con, 批号)
+    if not pend:
+        闸态 = "无待落"
+    elif no_seal_gate.持齐备封印(pend):
+        闸态 = "可落"
+    else:
+        闸态 = "禁落"
     g = {
         "件入": con.execute("SELECT COUNT(*) c FROM 目标匣 WHERE 态 IN ('入','并')").fetchone()["c"],
         "符定": con.execute("SELECT COUNT(*) c FROM 符号簿 WHERE 态='定'").fetchone()["c"],
@@ -27,6 +51,10 @@ def 链况览() -> dict:
         "轨成": con.execute("SELECT COUNT(*) c FROM 段映轨 WHERE 结果文='成'").fetchone()["c"],
         "谱行": con.execute("SELECT COUNT(*) c FROM 装载谱").fetchone()["c"],
         "半截脏": con.execute("SELECT 值 FROM 元 WHERE 键='半截脏'").fetchone()["值"] == "1",
+        "批号": 批号,
+        "待落像": pend["像号"] if pend else "",
+        "拒落数": con.execute("SELECT COUNT(*) c FROM 拒落证").fetchone()["c"],
+        "闸态": 闸态,
     }
     con.close()
     return g
@@ -40,6 +68,7 @@ def 列表(名: str) -> list[dict]:
         "映像本": "映像本",
         "段映轨": "段映轨",
         "装载谱": "装载谱",
+        "拒落证": "拒落证",
     }.get(名)
     if not table:
         return []
@@ -51,30 +80,54 @@ def 列表(名: str) -> list[dict]:
 
 def 链核位() -> dict:
     g = 链况览()
+    con = connect()
+    列 = no_seal_gate.链核列(con)
+    con.close()
     半截 = g["半截脏"]
-    齐 = (not 半截) and g["件入"] > 0 and g["符定"] > 0 and g["像落"] > 0
+    齐 = (
+        (not 半截)
+        and (not 列["拧花"])
+        and g["件入"] > 0
+        and g["符定"] > 0
+        and 列["像落"] > 0
+    )
     return {
         "核对位": "通过" if 齐 else "未齐",
         "件入": g["件入"],
         "符定": g["符定"],
-        "像落": g["像落"],
+        "像落": 列["像落"],
         "半截脏": 半截,
+        "批号": 列["批号"],
+        "拒落证有无": 列["拒落证有无"],
+        "摘要指纹": 列["摘要指纹"],
+        "拧花": 列["拧花"],
     }
 
 
 def 链面清匣() -> dict:
     con = connect()
-    for t in ("目标匣", "符号簿", "重定位笺", "映像本", "段映轨", "装载谱"):
-        con.execute(f"DELETE FROM {t}")
-    con.execute("UPDATE 元 SET 值='0' WHERE 键='半截脏'")
-    con.execute("UPDATE 元 SET 值='0' WHERE 键='序号'")
-    con.execute("UPDATE 元 SET 值='4096' WHERE 键='下一址'")
-    con.execute(
-        "INSERT INTO 元(键,值) VALUES('待并符','{}') ON CONFLICT(键) DO UPDATE SET 值='{}'"
-    )
-    con.commit()
-    con.close()
-    return {"ok": True, "件入": 0, "像落": 0}
+    try:
+        con.execute("BEGIN IMMEDIATE")
+        for t in ("目标匣", "符号簿", "重定位笺", "映像本", "段映轨", "装载谱"):
+            con.execute(f"DELETE FROM {t}")
+        # 拒落证是旁听台账，不清；证序号不回卷，邻批票禁串
+        con.execute("UPDATE 元 SET 值='0' WHERE 键='半截脏'")
+        con.execute("UPDATE 元 SET 值='0' WHERE 键='序号'")
+        con.execute("UPDATE 元 SET 值='4096' WHERE 键='下一址'")
+        n = int(con.execute("SELECT 值 FROM 元 WHERE 键='批序号'").fetchone()["值"]) + 1
+        con.execute("UPDATE 元 SET 值=? WHERE 键='批序号'", (str(n),))
+        con.execute(
+            "INSERT INTO 元(键,值) VALUES('待并符','{}') ON CONFLICT(键) DO UPDATE SET 值='{}'"
+        )
+        批号 = no_seal_gate.当前批号(con)
+        no_seal_gate.确保待落像(con, 批号)
+        con.commit()
+    except Exception:
+        con.rollback()
+        raise
+    finally:
+        con.close()
+    return {"ok": True, "件入": 0, "像落": 0, "批号": 批号}
 
 
 def 纳入目标件(件名: str = "boot.o") -> dict:
@@ -155,36 +208,24 @@ def 写重定位() -> dict:
     return {"ok": True, "笺号": note["笺号"], "符号": note["符号"], "址值": sym["址值"]}
 
 
-def 落盘映像() -> dict:
+def 落盘映像(断点: str | None = None) -> dict:
+    return _同窗写(no_seal_gate.落盘闸, 断点=断点)
+
+
+def 补封印() -> dict:
+    return _同窗写(no_seal_gate.补封印)
+
+
+def 撕封印() -> dict:
+    return _同窗写(no_seal_gate.撕封印)
+
+
+def 拒落链(批号: str | None = None) -> dict:
     con = connect()
-    if con.execute("SELECT 值 FROM 元 WHERE 键='半截脏'").fetchone()["值"] == "1":
-        con.close()
-        return {"ok": False, "错码": "半截脏"}
-    n_sym = con.execute("SELECT COUNT(*) c FROM 符号簿 WHERE 态='定'").fetchone()["c"]
-    n_rel = con.execute("SELECT COUNT(*) c FROM 重定位笺 WHERE 态='写'").fetchone()["c"]
-    if n_sym < 1 or n_rel < 1:
-        con.close()
-        return {"ok": False, "错码": "未齐链"}
-    entry = con.execute("SELECT 址值 FROM 符号簿 WHERE 态='定' ORDER BY 符号 LIMIT 1").fetchone()["址值"]
-    像号 = _next(con, "像")
-    字节长 = 256 + n_sym * 32 + n_rel * 8
-    con.execute(
-        "INSERT INTO 映像本(像号,入口址,字节长,态) VALUES(?,?,?,?)",
-        (像号, entry, 字节长, "落"),
-    )
-    轨号 = _next(con, "轨")
-    con.execute(
-        "INSERT INTO 段映轨(轨号,像号,段名,起址,结果文) VALUES(?,?,?,?,?)",
-        (轨号, 像号, ".text", entry, "成"),
-    )
-    谱号 = _next(con, "谱")
-    con.execute(
-        "INSERT INTO 装载谱(谱号,像号,符数,重定条数) VALUES(?,?,?,?)",
-        (谱号, 像号, n_sym, n_rel),
-    )
-    con.commit()
+    链 = no_seal_gate.拒落链(con, 批号)
+    当前 = no_seal_gate.当前批号(con)
     con.close()
-    return {"ok": True, "像号": 像号, "入口址": entry, "字节长": 字节长}
+    return {"ok": True, "批号": 批号 or 当前, "张数": len(链), "拒落链": 链}
 
 
 def 钉段映轨() -> dict:

@@ -40,12 +40,17 @@ async function api(path, opts) {
 
 function 回执文案(path, r) {
   if (!r || typeof r !== 'object') return String(r)
-  if (r.ok === false) return `未成：${r.错码 || '未知原因'}`
+  if (r.ok === false) {
+    if (r.错码 === '缺哈希封印') return `未成：缺哈希封印（拒落证 ${r.证号 || '—'}，批 ${r.批号 || '—'}，像 ${r.像号 || '—'}）`
+    return `未成：${r.错码 || '未知原因'}`
+  }
   if (path.includes('链面清匣')) return '链面已清匣。目标与映像归空。'
   if (path.includes('纳入目标件')) return `目标件 ${r.件名 || ''} 已入（${r.件号 || ''}）。`
   if (path.includes('归并符号')) return `归并 ${r.归并数 ?? 0} 个符号。`
   if (path.includes('写重定位')) return `重定位笺 ${r.笺号 || ''} 已写 → ${r.址值 || '—'}`
   if (path.includes('落盘映像')) return `映像 ${r.像号 || ''} 已落，入口 ${r.入口址 || '—'}`
+  if (path.includes('补封印')) return `已补封印：像 ${r.像号 || ''}，摘要 ${(r.摘要指纹 || '').slice(0, 16)}…`
+  if (path.includes('撕封印')) return `已撕封印：像 ${r.像号 || ''} 摘要归空，落盘闸闭。`
   if (path.includes('钉段映轨')) return `段映轨 ${r.轨号 || ''} 已钉。`
   if (path.includes('抽装载谱')) return `装载谱 ${r.谱号 || ''} 已抽。`
   if (path.includes('打半截链票')) return '已打半截链票，链核位会未齐。'
@@ -57,6 +62,8 @@ export default function App() {
   const [概, set概] = useState(null)
   const [rows, setRows] = useState([])
   const [核, set核] = useState(null)
+  const [证s, set证s] = useState([])
+  const [链, set链] = useState(null)
   const [msg, setMsg] = useState('')
   const [bad, setBad] = useState(false)
 
@@ -66,12 +73,15 @@ export default function App() {
     if (page === '链核位') {
       set核(await api('/api/链核位'))
       setRows([])
+      set证s([])
     } else if (LIST_MAP[page]) {
       setRows(await api('/api/列表/' + LIST_MAP[page]))
       set核(null)
+      set证s(page === '映像本' ? await api('/api/列表/拒落证') : [])
     } else {
       setRows([])
       set核(null)
+      set证s([])
     }
   }, [page])
 
@@ -87,6 +97,7 @@ export default function App() {
     try {
       const r = await api(path, { method: 'POST', body: body ? JSON.stringify(body) : undefined })
       setMsg(回执文案(path, r))
+      setBad(r.ok === false)
       await refresh()
     } catch (e) {
       setBad(true)
@@ -94,7 +105,27 @@ export default function App() {
     }
   }
 
+  async function 导出拒落链() {
+    setMsg('')
+    setBad(false)
+    try {
+      const d = await api('/api/拒落链')
+      set链(d)
+      setMsg(`已导出拒落链 ${d.张数} 张（当前批 ${d.批号}）。`)
+      const blob = new Blob([JSON.stringify(d, null, 2)], { type: 'application/json' })
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = '拒落链.json'
+      a.click()
+      URL.revokeObjectURL(a.href)
+    } catch (e) {
+      setBad(true)
+      setMsg(读错(e))
+    }
+  }
+
   const cols = rows[0] ? Object.keys(rows[0]) : []
+  const 证列 = 证s[0] ? Object.keys(证s[0]) : []
 
   return (
     <div className="shell">
@@ -118,7 +149,7 @@ export default function App() {
       <div className="stage">
         <header className="top">
           <h1 className="headline">链装</h1>
-          <p className="tagline">目标入匣、符号归并、重定位写址、映像落盘；符号簿与映像本同票可核。</p>
+          <p className="tagline">目标入匣、符号归并、重定位写址、映像落盘；未持齐备哈希封印，落盘闸闭。</p>
         </header>
 
         <main className="main">
@@ -131,6 +162,8 @@ export default function App() {
               <div className="stat"><b>{概?.像落 ?? '—'}</b><span>像落</span></div>
               <div className="stat"><b>{概?.轨成 ?? '—'}</b><span>轨成</span></div>
               <div className="stat"><b>{概?.谱行 ?? '—'}</b><span>谱行</span></div>
+              <div className="stat"><b>{概?.拒落数 ?? '—'}</b><span>拒落数</span></div>
+              <div className="stat"><b className={概?.闸态 === '可落' ? '闸绿' : '闸红'}>{概?.闸态 ?? '—'}</b><span>拒落闸 · {概?.批号 ?? '—'}</span></div>
             </div>
           </section>
 
@@ -141,9 +174,12 @@ export default function App() {
               <button className="act" onClick={() => act('/api/纳入目标件', { 件名: 'boot.o' })}>纳入目标件</button>
               <button className="act" onClick={() => act('/api/归并符号')}>归并符号</button>
               <button className="act" onClick={() => act('/api/写重定位')}>写重定位</button>
+              <button className="act" onClick={() => act('/api/补封印')}>补封印</button>
               <button className="act" onClick={() => act('/api/落盘映像')}>落盘映像</button>
+              <button className="act warn" onClick={() => act('/api/撕封印')}>撕封印</button>
               <button className="act" onClick={() => act('/api/钉段映轨')}>钉段映轨</button>
               <button className="act" onClick={() => act('/api/抽装载谱')}>抽装载谱</button>
+              <button className="act" onClick={导出拒落链}>导出拒落链</button>
               <button className="act warn" onClick={() => act('/api/打半截链票')}>打半截链票</button>
             </div>
             {msg ? <div className={`msg${bad ? ' bad' : ' ok'}`}>{msg}</div> : null}
@@ -151,15 +187,47 @@ export default function App() {
             {page === '链核位' && 核 ? (
               <div className="核格">
                 <div className="cell">核对位 <strong>{核.核对位}</strong></div>
+                <div className="cell">批号 <strong>{核.批号}</strong></div>
+                <div className="cell">拒落证有无 <strong>{核.拒落证有无}</strong></div>
+                <div className="cell">摘要指纹 <strong>{核.摘要指纹 ? `${核.摘要指纹.slice(0, 12)}…` : '（空）'}</strong></div>
                 <div className="cell">件入 <strong>{核.件入}</strong></div>
                 <div className="cell">符定 <strong>{核.符定}</strong></div>
                 <div className="cell">像落 <strong>{核.像落}</strong></div>
                 <div className="cell">半截脏 <strong>{核.半截脏 ? '是' : '否'}</strong></div>
+                <div className="cell">拧花 <strong>{核.拧花 ? '是' : '否'}</strong></div>
               </div>
             ) : null}
 
             {page === '链眉栏' ? (
-              <p className="empty">从纳入目标件开始，再归并符号、写重定位、落盘映像；链核位看同票是否齐。</p>
+              <div>
+                <p className="empty">从纳入目标件开始，再归并符号、写重定位；补封印持齐备哈希后落盘映像；链核位看同票是否齐。</p>
+                <p className="empty">拒落闸旁听：{概?.批号 ?? '—'} · 闸态 <b className={概?.闸态 === '可落' ? '闸绿' : '闸红'}>{概?.闸态 ?? '—'}</b> · 拒落证 {概?.拒落数 ?? 0} 张 · 待落像 {概?.待落像 || '—'}</p>
+              </div>
+            ) : null}
+
+            {page === '映像本' ? (
+              <div className="sealbox">
+                <h3>拒落证</h3>
+                {证s.length ? (
+                  <table>
+                    <thead>
+                      <tr>{证列.map((c) => <th key={c}>{c}</th>)}</tr>
+                    </thead>
+                    <tbody>
+                      {证s.map((r, i) => (
+                        <tr key={i}>{证列.map((c) => <td key={c}>{String(r[c])}</td>)}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : <p className="empty">尚无拒落证。</p>}
+                <h3>封印拒落像</h3>
+                <p className="empty">
+                  批号 {概?.批号 ?? '—'} · 待落像 {概?.待落像 || '—'} · 摘要栏{' '}
+                  <b className={概?.闸态 === '可落' ? '闸绿' : '闸红'}>
+                    {概?.闸态 === '可落' ? '已持印可落' : '空串未封禁落'}
+                  </b>
+                </p>
+              </div>
             ) : null}
 
             {LIST_MAP[page] ? (
@@ -175,6 +243,10 @@ export default function App() {
                   </tbody>
                 </table>
               ) : <p className="empty">尚无行。</p>
+            ) : null}
+
+            {链 ? (
+              <pre className="chain">{JSON.stringify(链, null, 2)}</pre>
             ) : null}
           </section>
         </main>

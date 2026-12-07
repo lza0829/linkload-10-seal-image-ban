@@ -21,6 +21,8 @@ def test_0_1_链核通过():
         x = client.post("/api/写重定位").json()
         if not x.get("ok"):
             break
+    r = client.post("/api/补封印").json()
+    assert r["ok"] is True and r["摘要指纹"]
     r = client.post("/api/落盘映像").json()
     assert r["ok"] is True
     核 = client.get("/api/链核位").json()
@@ -33,6 +35,7 @@ def test_半截脏未齐():
     client.post("/api/归并符号")
     while client.post("/api/写重定位").json().get("ok"):
         pass
+    client.post("/api/补封印")
     client.post("/api/落盘映像")
     client.post("/api/打半截链票")
     assert client.get("/api/链核位").json()["核对位"] == "未齐"

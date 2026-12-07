@@ -27,6 +27,11 @@ def 链核位():
     return service.链核位()
 
 
+@api.get("/拒落链")
+def 拒落链(批号: str | None = None):
+    return service.拒落链(批号)
+
+
 @api.post("/链面清匣")
 def 链面清匣():
     return service.链面清匣()
@@ -50,6 +55,16 @@ def 写重定位():
 @api.post("/落盘映像")
 def 落盘映像():
     return service.落盘映像()
+
+
+@api.post("/补封印")
+def 补封印():
+    return service.补封印()
+
+
+@api.post("/撕封印")
+def 撕封印():
+    return service.撕封印()
 
 
 @api.post("/钉段映轨")

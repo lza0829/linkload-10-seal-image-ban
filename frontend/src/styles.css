@@ -160,6 +160,33 @@ th {
 }
 .empty { color: var(--mute); margin: 0.4rem 0 0; }
 
+.闸红 { color: var(--danger); }
+.闸绿 { color: var(--ok); }
+
+.sealbox {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.7rem 0.85rem;
+  margin-bottom: 0.9rem;
+}
+.sealbox h3 {
+  margin: 0.3rem 0 0.5rem;
+  font-family: var(--font-display);
+  font-size: 0.98rem;
+  color: var(--copper-dim);
+}
+.sealbox table { margin-bottom: 0.6rem; }
+
+pre.chain {
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.7rem 0.85rem;
+  font-size: 0.8rem;
+  overflow-x: auto;
+}
+
 @media (max-width: 860px) {
   .shell { grid-template-columns: 1fr; }
   .rail { flex-direction: row; align-items: center; overflow-x: auto; }

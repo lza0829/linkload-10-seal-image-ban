@@ -13,6 +13,7 @@ def connect() -> sqlite3.Connection:
     data_dir().mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(data_dir() / "linkload.db")
     con.row_factory = sqlite3.Row
+    con.execute("PRAGMA busy_timeout=8000")
     return con
 
 
